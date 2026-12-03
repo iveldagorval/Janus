@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,14 +19,30 @@ android {
         versionName = "0.1.0"
     }
 
+    // Release key details live outside the repo (default ~/.janus/keystore.properties,
+    // or pass -PjanusKeystore=/path/to/keystore.properties). Without them, release
+    // builds fall back to the debug key so anyone can build and sideload.
+    val keystoreProps = Properties().apply {
+        val path = (findProperty("janusKeystore") as String?) ?: "${System.getProperty("user.home")}/.janus/keystore.properties"
+        file(path).takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }
+    signingConfigs {
+        if (keystoreProps.getProperty("storeFile") != null) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the local debug key so the APK can be sideloaded directly.
-            // Swap in a dedicated release key before publishing builds publicly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
