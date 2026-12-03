@@ -3,6 +3,7 @@ package io.github.iveldagorval.janus.journey
 import io.github.iveldagorval.janus.Entry
 import io.github.iveldagorval.janus.data.JourneyStatus
 import io.github.iveldagorval.janus.data.UserData
+import io.github.iveldagorval.janus.ra.RaCache
 
 data class SystemProgress(val id: String, val name: String, val total: Int, val explored: Int, val beaten: Int) {
     val fraction get() = if (total == 0) 0f else explored.toFloat() / total
@@ -48,7 +49,7 @@ object Journey {
      * Every milestone that applies to this library, earned or not. Ids are stable so earned dates
      * can be stored; titles are rebuilt each time so they follow system names.
      */
-    fun milestones(entries: List<Entry>, user: UserData, systemName: (String) -> String): List<Milestone> {
+    fun milestones(entries: List<Entry>, user: UserData, systemName: (String) -> String, ra: RaCache? = null): List<Milestone> {
         val out = ArrayList<Milestone>()
         val total = entries.size
         val explored = entries.count { it.status != JourneyStatus.UNPLAYED }
@@ -74,6 +75,12 @@ object Journey {
             val tried = es.count { it.status != JourneyStatus.UNPLAYED }
             if (es.size >= 10) out += Milestone("tried-sys-$sys-10", "Tried 10 ${systemName(sys)} games", tried, 10)
             if (es.size >= 3) out += Milestone("explored-sys-$sys", "Explored all of ${systemName(sys)}", tried, es.size)
+        }
+        if (ra != null && ra.progress.isNotEmpty()) {
+            val unlocked = ra.progress.values.sumOf { it.numAwarded }
+            val mastered = ra.progress.values.count { it.highestAwardKind == "mastered" || it.highestAwardKind == "completed" }
+            for (n in listOf(10, 100, 500, 1000, 5000)) out += Milestone("ra-unlocked-$n", "Unlocked $n achievements", unlocked, n)
+            for (n in listOf(1, 5, 25)) out += Milestone("ra-mastered-$n", if (n == 1) "Mastered a game" else "Mastered $n games", mastered, n)
         }
         if (user.run.best > 0 || user.milestones.keys.any { it.startsWith("run-") }) {
             for (n in listOf(3, 5, 10)) out += Milestone("run-$n", "Roguelike run of $n", user.run.best, n)

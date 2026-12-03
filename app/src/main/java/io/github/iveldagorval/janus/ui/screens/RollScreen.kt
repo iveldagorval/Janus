@@ -227,6 +227,7 @@ private fun InfoPane(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusPill(entry, settings.journey)
+                RaPill(entry)
                 if (entry.game.hasSave) Pill("Save found", J.Muted)
                 if (!entry.launchable) Pill("No emulator", J.Red)
             }

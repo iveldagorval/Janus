@@ -305,6 +305,7 @@ private fun CardText(vm: MainViewModel, e: Entry?, shuffling: Boolean, modifier:
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusPill(e, vm.settings.collectAsState().value.journey)
+                RaPill(e)
                 if (!e.launchable) Pill("No emulator", J.Red)
             }
         } else {

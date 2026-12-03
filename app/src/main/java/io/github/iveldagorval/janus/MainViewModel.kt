@@ -42,6 +42,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.iveldagorval.janus.journey.Journey
+import io.github.iveldagorval.janus.ra.RaAccount
+import io.github.iveldagorval.janus.ra.RaApi
+import io.github.iveldagorval.janus.ra.RaAuthException
+import io.github.iveldagorval.janus.ra.RaCache
+import io.github.iveldagorval.janus.ra.RaInfo
+import io.github.iveldagorval.janus.ra.RaSync
 import io.github.iveldagorval.janus.journey.JourneyStats
 import io.github.iveldagorval.janus.journey.Milestone
 import java.io.File
@@ -57,7 +63,12 @@ data class Entry(
     val launchable: Boolean,
     /** Journey status: what the user set, or Tried/Unplayed from played detection. */
     val status: JourneyStatus,
+    /** RetroAchievements set and progress, when connected and matched. */
+    val ra: RaInfo? = null,
 )
+
+/** RetroAchievements sync state for the UI. [label] is non-null while syncing. */
+data class RaUi(val label: String? = null, val error: String? = null)
 
 data class RollUi(
     val currentId: String? = null,
@@ -88,6 +99,7 @@ data class AppChoice(val pkg: String, val label: String, val isGame: Boolean)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Application = app
     private val store = Store(app.filesDir)
+    private val privateStore = Store(app.noBackupFilesDir)
 
     val settings = MutableStateFlow(store.read<Settings>("settings.json") ?: Settings())
     val library = MutableStateFlow(Library())
@@ -107,8 +119,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val recent = ArrayDeque<String>()
     private var lastSystem: String? = null
 
-    val entries: StateFlow<List<Entry>> = combine(library, user, settings, plans) { l, u, s, p ->
-        buildEntries(l, u, s, p)
+    val raAccount = MutableStateFlow(privateStore.read<RaAccount>("ra_account.json"))
+    val raCache = MutableStateFlow(RaCache())
+    val raUi = MutableStateFlow(RaUi())
+    private var raJob: Job? = null
+    private val raInfos: StateFlow<Map<String, RaInfo>> = combine(raCache, raAccount) { c, a ->
+        if (a == null) emptyMap() else RaSync.infos(c)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val entries: StateFlow<List<Entry>> = combine(library, user, settings, plans, raInfos) { l, u, s, p, ra ->
+        buildEntries(l, u, s, p, ra)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val byId: StateFlow<Map<String, Entry>> = entries.map { list -> list.associateBy { it.game.id } }
@@ -143,7 +163,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val journeyStats: StateFlow<JourneyStats> = entries.map { Journey.stats(it, ::systemName) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, JourneyStats())
 
-    val milestones: StateFlow<List<Milestone>> = combine(entries, user) { list, u -> Journey.milestones(list, u, ::systemName) }
+    val milestones: StateFlow<List<Milestone>> = combine(entries, user, raCache, raAccount) { list, u, c, a -> Journey.milestones(list, u, ::systemName, if (a == null) null else c) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val systemNames: StateFlow<Map<String, String>> = library.map { l ->
@@ -158,9 +178,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             library.value = lib
             user.value = ud
+            if (raAccount.value != null) raCache.value = withContext(Dispatchers.IO) { store.read<RaCache>("ra.json") ?: RaCache() }
             reloadConfig()
             loaded.value = true
             if (settings.value.onboarded && hasStorageAccess()) rescan(silent = true)
+            // Refresh achievements at most hourly on start.
+            if (raAccount.value != null && System.currentTimeMillis() - raCache.value.progressAt > 60 * 60_000) syncRa(quiet = true)
         }
     }
 
@@ -218,18 +241,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- entries & pool
 
-    private fun buildEntries(l: Library, u: UserData, s: Settings, p: Map<String, CommandDef?>): List<Entry> =
+    private fun buildEntries(l: Library, u: UserData, s: Settings, p: Map<String, CommandDef?>, ra: Map<String, RaInfo>): List<Entry> =
         l.games.map { g ->
             val st = u.states[g.id] ?: GameState()
-            val auto = g.hasSave || g.esdePlayCount > 0 || g.esdeLastPlayed != null || st.launches > 0
+            val r = ra[g.id]
+            val auto = g.hasSave || g.esdePlayCount > 0 || g.esdeLastPlayed != null || st.launches > 0 || (r?.unlocked ?: 0) > 0
             val played = when (st.status) {
                 null -> st.manualPlayed ?: auto
                 JourneyStatus.UNPLAYED -> false
                 else -> true
             }
-            val status = st.status ?: if (played) JourneyStatus.TRIED else JourneyStatus.UNPLAYED
+            val status = st.status ?: when {
+                // A beaten or mastered award on RetroAchievements counts as beaten, unless the user says otherwise.
+                r?.beaten == true && st.manualPlayed != false -> JourneyStatus.BEATEN
+                played -> JourneyStatus.TRIED
+                else -> JourneyStatus.UNPLAYED
+            }
             val included = !st.never && g.system !in s.excludedSystems && (st.includeOverride ?: autoIncluded(played, s))
-            Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null, status)
+            Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null, status, r)
         }
 
     fun autoIncluded(played: Boolean, s: Settings = settings.value) = !s.skipPlayed || !played
@@ -486,6 +515,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setManualPlayed(id: String, v: Boolean?) = updateState(id) { it.copy(manualPlayed = v, status = null) }
 
+    // ---------------------------------------------------------------- retroachievements
+
+    /** Checks the username and Web API key against RetroAchievements, saves them, then syncs. */
+    suspend fun connectRa(user: String, key: String): String? {
+        val u = user.trim()
+        val k = key.trim()
+        if (u.isEmpty() || k.isEmpty()) return "Enter both your username and Web API key."
+        return try {
+            val profile = withContext(Dispatchers.IO) { RaApi(u, k).profile() }
+            val account = RaAccount(profile.user.ifEmpty { u }, k, profile.totalPoints)
+            withContext(Dispatchers.IO) { privateStore.write("ra_account.json", account) }
+            raAccount.value = account
+            raCache.value = RaCache()
+            syncRa()
+            null
+        } catch (e: RaAuthException) {
+            e.message
+        } catch (e: Exception) {
+            "Couldn't reach RetroAchievements. Check your connection and try again."
+        }
+    }
+
+    fun disconnectRa() {
+        raJob?.cancel()
+        raAccount.value = null
+        raCache.value = RaCache()
+        raUi.value = RaUi()
+        viewModelScope.launch(Dispatchers.IO) {
+            File(ctx.noBackupFilesDir, "ra_account.json").delete()
+            File(ctx.filesDir, "ra.json").delete()
+        }
+    }
+
+    /** Downloads progress and achievement sets ([fetch]) and matches them to the library. */
+    fun syncRa(fetch: Boolean = true, quiet: Boolean = false) {
+        val account = raAccount.value ?: return
+        if (raJob?.isActive == true) return
+        raJob = viewModelScope.launch {
+            raUi.value = RaUi(label = "Starting")
+            try {
+                val games = library.value.games
+                val result = withContext(Dispatchers.IO) {
+                    RaSync.run(account, raCache.value, games, fetch) { raUi.value = RaUi(label = it) }
+                        .also { store.write("ra.json", it) }
+                }
+                raCache.value = result
+                raUi.value = RaUi()
+                if (fetch && !quiet) {
+                    val matched = result.matches.size
+                    events.tryEmit("RetroAchievements synced · $matched ${if (matched == 1) "game" else "games"} matched")
+                }
+            } catch (e: RaAuthException) {
+                raUi.value = RaUi(error = "Your Web API key was rejected. Disconnect and connect again.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                raUi.value = RaUi(error = "Sync failed: ${e.message ?: "no connection"}")
+                if (!quiet) events.tryEmit("RetroAchievements sync failed. Check your connection.")
+            }
+        }
+    }
+
+    /** Full achievement list for one game, fetched when its details open. */
+    suspend fun raGameProgress(raGameId: Int): RaApi.GameProgress? {
+        val a = raAccount.value ?: return null
+        return withContext(Dispatchers.IO) { runCatching { RaApi(a.user, a.key).gameProgress(raGameId) }.getOrNull() }
+    }
+
     // ---------------------------------------------------------------- journey
 
     /** Picking the status the user already set clears it, going back to automatic. */
@@ -618,6 +715,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 library.value = lib
                 refreshPlans()
+                if (raAccount.value != null && raJob?.isActive != true) syncRa(fetch = false, quiet = true)
                 withContext(Dispatchers.IO) { store.write("library.json", lib) }
                 if (!silent && settings.value.onboarded) {
                     events.tryEmit("Scan complete · ${"%,d".format(lib.games.size)} games across ${lib.systems.size} systems")

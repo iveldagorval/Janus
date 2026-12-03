@@ -225,6 +225,7 @@ private fun GameRow(vm: MainViewModel, e: Entry, showSystem: Boolean, compact: B
                     e.state.never -> Pill("Never", J.Red)
                     else -> StatusPill(e, vm.settings.collectAsState().value.journey)
                 }
+                if (!compact) RaPill(e)
                 if (e.included && !compact) Pill("In pool", J.Gold)
             }
         }

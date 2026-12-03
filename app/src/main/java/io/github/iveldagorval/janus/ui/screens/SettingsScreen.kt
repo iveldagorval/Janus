@@ -190,6 +190,9 @@ fun SettingsScreen(vm: MainViewModel) {
             ) { Icon(Icons.Filled.KeyboardArrowRight, null, tint = if (label == null) J.Red else J.Faint) }
         }
 
+        item { SectionLabel("RetroAchievements") }
+        item { RaSettingsRows(vm, Modifier.widthIn(max = 900.dp)) }
+
         item { SectionLabel("About") }
         item {
             RowItem(

@@ -208,6 +208,8 @@ fun GameDetailDialog(vm: MainViewModel, id: String, onDismiss: () -> Unit) {
                 focusRequester = first,
             )
 
+            RaDetailSection(vm, e)
+
             SectionLabel("Rolls")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleRow(
