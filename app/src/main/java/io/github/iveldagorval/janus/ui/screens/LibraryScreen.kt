@@ -223,8 +223,7 @@ private fun GameRow(vm: MainViewModel, e: Entry, showSystem: Boolean, compact: B
                 if (e.game.hasSave && !compact) Pill("Save", J.Faint)
                 when {
                     e.state.never -> Pill("Never", J.Red)
-                    e.played -> Pill("Played", J.Muted)
-                    else -> Pill("Unplayed", J.Violet, filled = true)
+                    else -> StatusPill(e, vm.settings.collectAsState().value.journey)
                 }
                 if (e.included && !compact) Pill("In pool", J.Gold)
             }

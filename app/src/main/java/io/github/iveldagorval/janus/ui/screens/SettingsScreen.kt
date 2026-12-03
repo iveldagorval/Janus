@@ -122,6 +122,15 @@ fun SettingsScreen(vm: MainViewModel) {
         }
         item {
             ToggleRow(
+                "Journey mode",
+                settings.journey,
+                { v -> vm.updateSettings { it.copy(journey = v) } },
+                Modifier.widthIn(max = 900.dp),
+                subtitle = "Track games as Tried, Playing, Beaten or Dropped, rate them, add notes, and earn milestones. History becomes Journey.",
+            )
+        }
+        item {
+            ToggleRow(
                 "Leave out played games",
                 settings.skipPlayed,
                 { v -> vm.updateSettings { it.copy(skipPlayed = v) } },

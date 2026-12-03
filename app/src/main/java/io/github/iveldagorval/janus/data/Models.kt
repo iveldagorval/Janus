@@ -46,7 +46,33 @@ data class GameState(
     val snoozedUntil: Long = 0,
     val launches: Int = 0,
     val lastLaunched: Long = 0,
+    /** Journey Mode status set by the user; null means derived from played detection. */
+    val status: JourneyStatus? = null,
+    /** 0 = unrated, otherwise 1..5. */
+    val rating: Int = 0,
+    val note: String = "",
 )
+
+@Serializable
+enum class JourneyStatus(val label: String) {
+    UNPLAYED("Unplayed"), TRIED("Tried"), PLAYING("Playing"), BEATEN("Beaten"), DROPPED("Dropped"),
+}
+
+/** A Journey timeline entry that isn't a roll: a status change, a rating or a milestone. */
+@Serializable
+data class JourneyEvent(
+    val at: Long,
+    val kind: Kind,
+    val gameId: String? = null,
+    val title: String = "",
+    val system: String = "",
+    val status: JourneyStatus? = null,
+    val rating: Int = 0,
+    val milestone: String? = null,
+) {
+    @Serializable
+    enum class Kind { STATUS, RATED, MILESTONE }
+}
 
 @Serializable
 enum class Outcome { OFFERED, PLAYED, REROLLED, SNOOZED, NEVER }
@@ -65,6 +91,9 @@ data class UserData(
     val states: Map<String, GameState> = emptyMap(),
     val history: List<RollRecord> = emptyList(),
     val run: RunState = RunState(),
+    val events: List<JourneyEvent> = emptyList(),
+    /** Earned milestone id -> when it was earned. */
+    val milestones: Map<String, Long> = emptyMap(),
 )
 
 const val RUN_REROLLS = 2
@@ -99,6 +128,8 @@ data class Settings(
     val skipPlayed: Boolean = false,
     /** Pick one of three, limited rerolls, run streaks. */
     val roguelike: Boolean = false,
+    /** Statuses, ratings, notes, milestones and the Journey tab. */
+    val journey: Boolean = false,
 )
 
 val REGIONS = listOf("USA", "Europe", "Japan", "World")

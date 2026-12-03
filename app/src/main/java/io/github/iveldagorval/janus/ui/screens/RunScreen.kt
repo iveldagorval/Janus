@@ -304,7 +304,7 @@ private fun CardText(vm: MainViewModel, e: Entry?, shuffling: Boolean, modifier:
         if (!shuffling && e != null) {
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (e.played) Pill("Played", J.Muted) else Pill("Unplayed", J.Violet, filled = true)
+                StatusPill(e, vm.settings.collectAsState().value.journey)
                 if (!e.launchable) Pill("No emulator", J.Red)
             }
         } else {

@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -12,23 +15,33 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.iveldagorval.janus.Entry
 import io.github.iveldagorval.janus.MainViewModel
+import io.github.iveldagorval.janus.data.JourneyStatus
 import io.github.iveldagorval.janus.data.NATIVE_SYSTEM
 import io.github.iveldagorval.janus.ui.components.BtnStyle
+import io.github.iveldagorval.janus.ui.components.FocusBox
+import io.github.iveldagorval.janus.ui.components.Pill
 import io.github.iveldagorval.janus.ui.components.GameArt
 import io.github.iveldagorval.janus.ui.components.JButton
 import io.github.iveldagorval.janus.ui.components.JDialog
@@ -43,6 +56,94 @@ fun playedSignals(e: Entry): List<String> = buildList {
     if (e.game.esdePlayCount > 0) add("Played ${e.game.esdePlayCount}× in ES-DE")
     else if (e.game.esdeLastPlayed != null) add("Played in ES-DE")
     if (e.state.launches > 0) add("Launched ${e.state.launches}× from Janus")
+}
+
+@Composable
+private fun JourneyControls(vm: MainViewModel, e: Entry, first: FocusRequester) {
+    val id = e.game.id
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            JourneyStatus.entries.forEachIndexed { i, s ->
+                val selected = e.status == s
+                FocusBox(
+                    onClick = { vm.setStatus(id, s) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) statusColor(s).copy(alpha = 0.22f) else J.Surface2,
+                    borderColor = if (selected) statusColor(s) else J.Outline,
+                    focusRequester = if (i == 0) first else null,
+                ) {
+                    Text(
+                        s.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) statusColor(s) else J.Muted,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            if (e.state.status == null) "Automatic from play history. Pick a status to set it yourself."
+            else "Set by you · select ${e.status.label} again to go back to automatic",
+            style = MaterialTheme.typography.bodySmall,
+            color = J.Faint,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Rating", style = MaterialTheme.typography.titleSmall, color = J.Text, modifier = Modifier.width(72.dp))
+            for (n in 1..5) {
+                FocusBox(
+                    onClick = { vm.setRating(id, n) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    borderColor = Color.Transparent,
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = "$n stars",
+                        tint = if (n <= e.state.rating) J.Gold else J.Surface3,
+                        modifier = Modifier.padding(4.dp).size(26.dp),
+                    )
+                }
+            }
+            if (e.state.rating > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text("Select the same star again to clear", style = MaterialTheme.typography.bodySmall, color = J.Faint)
+            }
+        }
+        var note by remember(id) { mutableStateOf(e.state.note) }
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it.take(500); vm.setNote(id, note) },
+            placeholder = { Text("Add a note, like where you left off", color = J.Faint) },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = J.Text),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = J.Gold,
+                unfocusedBorderColor = J.Outline,
+                cursorColor = J.Gold,
+                focusedContainerColor = J.Surface2,
+                unfocusedContainerColor = J.Surface2,
+            ),
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+fun statusColor(s: JourneyStatus): Color = when (s) {
+    JourneyStatus.UNPLAYED -> J.Violet
+    JourneyStatus.TRIED -> J.Muted
+    JourneyStatus.PLAYING -> J.Gold
+    JourneyStatus.BEATEN -> J.Green
+    JourneyStatus.DROPPED -> J.Red
+}
+
+/** Status pill used across screens: Journey status when the mode is on, Played/Unplayed otherwise. */
+@Composable
+fun StatusPill(e: Entry, journey: Boolean) {
+    when {
+        journey -> Pill(e.status.label, statusColor(e.status), filled = e.status == JourneyStatus.UNPLAYED || e.status == JourneyStatus.BEATEN)
+        e.played -> Pill("Played", J.Muted)
+        else -> Pill("Unplayed", J.Violet, filled = true)
+    }
 }
 
 fun statusLabel(e: Entry): String = when {
@@ -87,7 +188,8 @@ fun GameDetailDialog(vm: MainViewModel, id: String, onDismiss: () -> Unit) {
                 }
             }
 
-            SectionLabel("Played")
+            val journey = vm.settings.collectAsState().value.journey
+            SectionLabel(if (journey) "Journey" else "Played")
             val signals = playedSignals(e)
             Text(
                 if (signals.isEmpty()) "No saves or play history found." else signals.joinToString(" · "),
@@ -95,7 +197,7 @@ fun GameDetailDialog(vm: MainViewModel, id: String, onDismiss: () -> Unit) {
                 color = J.Muted,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            ToggleRow(
+            if (journey) JourneyControls(vm, e, first) else ToggleRow(
                 title = "Played",
                 subtitle = when (e.state.manualPlayed) {
                     null -> "Automatic"

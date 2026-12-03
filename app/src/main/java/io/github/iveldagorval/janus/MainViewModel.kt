@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.iveldagorval.janus.data.Game
 import io.github.iveldagorval.janus.data.GameState
+import io.github.iveldagorval.janus.data.JourneyEvent
+import io.github.iveldagorval.janus.data.JourneyStatus
 import io.github.iveldagorval.janus.data.Library
 import io.github.iveldagorval.janus.data.NATIVE_SYSTEM
 import io.github.iveldagorval.janus.data.Outcome
@@ -39,6 +41,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.iveldagorval.janus.journey.Journey
+import io.github.iveldagorval.janus.journey.JourneyStats
+import io.github.iveldagorval.janus.journey.Milestone
 import java.io.File
 import java.util.Calendar
 
@@ -50,6 +55,8 @@ data class Entry(
     val autoPlayed: Boolean,
     val included: Boolean,
     val launchable: Boolean,
+    /** Journey status: what the user set, or Tried/Unplayed from played detection. */
+    val status: JourneyStatus,
 )
 
 data class RollUi(
@@ -133,11 +140,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }.sortedWith(compareBy<SystemSummary> { it.emulator == null }.thenBy { it.name.lowercase() })
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val journeyStats: StateFlow<JourneyStats> = entries.map { Journey.stats(it, ::systemName) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, JourneyStats())
+
+    val milestones: StateFlow<List<Milestone>> = combine(entries, user) { list, u -> Journey.milestones(list, u, ::systemName) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val systemNames: StateFlow<Map<String, String>> = library.map { l ->
         l.systems.associate { it.id to it.name }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     init {
+        watchMilestones()
         viewModelScope.launch {
             val (lib, ud) = withContext(Dispatchers.IO) {
                 (store.read<Library>("library.json") ?: Library()) to (store.read<UserData>("user.json") ?: UserData())
@@ -208,9 +222,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         l.games.map { g ->
             val st = u.states[g.id] ?: GameState()
             val auto = g.hasSave || g.esdePlayCount > 0 || g.esdeLastPlayed != null || st.launches > 0
-            val played = st.manualPlayed ?: auto
+            val played = when (st.status) {
+                null -> st.manualPlayed ?: auto
+                JourneyStatus.UNPLAYED -> false
+                else -> true
+            }
+            val status = st.status ?: if (played) JourneyStatus.TRIED else JourneyStatus.UNPLAYED
             val included = !st.never && g.system !in s.excludedSystems && (st.includeOverride ?: autoIncluded(played, s))
-            Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null)
+            Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null, status)
         }
 
     fun autoIncluded(played: Boolean, s: Settings = settings.value) = !s.skipPlayed || !played
@@ -465,7 +484,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setManualPlayed(id: String, v: Boolean?) = updateState(id) { it.copy(manualPlayed = v) }
+    fun setManualPlayed(id: String, v: Boolean?) = updateState(id) { it.copy(manualPlayed = v, status = null) }
+
+    // ---------------------------------------------------------------- journey
+
+    /** Picking the status the user already set clears it, going back to automatic. */
+    fun setStatus(id: String, status: JourneyStatus) {
+        val e = byId.value[id] ?: return
+        if (e.state.status == status) {
+            updateState(id) { it.copy(status = null) }
+            dropRecentEvent(id, JourneyEvent.Kind.STATUS)
+            return
+        }
+        updateState(id) { it.copy(status = status) }
+        logEvent(JourneyEvent(System.currentTimeMillis(), JourneyEvent.Kind.STATUS, id, e.game.title, e.game.system, status = status))
+    }
+
+    /** Picking the current rating again clears it. */
+    fun setRating(id: String, stars: Int) {
+        val e = byId.value[id] ?: return
+        val next = if (e.state.rating == stars) 0 else stars.coerceIn(0, 5)
+        updateState(id) { it.copy(rating = next) }
+        if (next == 0) dropRecentEvent(id, JourneyEvent.Kind.RATED)
+        if (next > 0) logEvent(JourneyEvent(System.currentTimeMillis(), JourneyEvent.Kind.RATED, id, e.game.title, e.game.system, rating = next))
+    }
+
+    fun setNote(id: String, note: String) = updateState(id) { it.copy(note = note.take(500)) }
+
+    /** Adds a timeline event. Quick successive changes to the same game collapse into one entry. */
+    private fun logEvent(ev: JourneyEvent) {
+        if (ev.gameId != null) dropRecentEvent(ev.gameId, ev.kind, ev.at)
+        user.update { u -> u.copy(events = (listOf(ev) + u.events).take(1000)) }
+        saveUserSoon()
+    }
+
+    /** Removes this game's events of [kind] from the last few minutes (undo or a quick change of mind). */
+    private fun dropRecentEvent(gameId: String, kind: JourneyEvent.Kind, now: Long = System.currentTimeMillis()) {
+        user.update { u ->
+            u.copy(events = u.events.filterNot { it.gameId == gameId && it.kind == kind && now - it.at < 5 * 60_000 })
+        }
+        saveUserSoon()
+    }
+
+    /**
+     * Records newly earned milestones while Journey Mode is on. Milestones already earned when the
+     * mode is turned on (or when the app starts) are stored quietly so there's no flood of messages.
+     */
+    private fun watchMilestones() {
+        viewModelScope.launch {
+            var primed = false
+            combine(milestones, settings, stats) { m, s, st -> Triple(m, s.journey, st.loaded) }.collect { (list, on, isLoaded) ->
+                if (!on || !isLoaded || list.isEmpty()) { primed = false; return@collect }
+                val have = user.value.milestones
+                // Undone milestones (e.g. a status changed back) are forgotten so they can be earned again.
+                val lost = list.filter { !it.earned && it.id in have }
+                if (lost.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val titles = lost.map { it.title }.toSet()
+                    user.update { u ->
+                        u.copy(
+                            milestones = u.milestones - lost.map { it.id }.toSet(),
+                            events = u.events.filterNot { it.kind == JourneyEvent.Kind.MILESTONE && it.milestone in titles && now - it.at < 5 * 60_000 },
+                        )
+                    }
+                    saveUserSoon()
+                }
+                val fresh = list.filter { it.earned && it.id !in have }
+                if (fresh.isEmpty()) { primed = true; return@collect }
+                val now = System.currentTimeMillis()
+                user.update { u -> u.copy(milestones = u.milestones + fresh.associate { it.id to now }) }
+                if (primed) {
+                    fresh.forEach { m -> logEvent(JourneyEvent(now, JourneyEvent.Kind.MILESTONE, milestone = m.title)) }
+                    events.tryEmit(if (fresh.size == 1) "Milestone: ${fresh[0].title}" else "${fresh.size} milestones earned")
+                }
+                saveUserSoon()
+                primed = true
+            }
+        }
+    }
 
     fun setInclude(id: String, v: Boolean?) = updateState(id) { it.copy(includeOverride = v) }
 

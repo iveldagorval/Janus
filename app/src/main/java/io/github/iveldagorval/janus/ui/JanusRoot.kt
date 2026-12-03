@@ -43,6 +43,7 @@ import io.github.iveldagorval.janus.ui.components.ButtonGlyph
 import io.github.iveldagorval.janus.ui.components.FocusBox
 import io.github.iveldagorval.janus.ui.components.JanusMark
 import io.github.iveldagorval.janus.ui.screens.HistoryScreen
+import io.github.iveldagorval.janus.ui.screens.JourneyScreen
 import io.github.iveldagorval.janus.ui.screens.LibraryScreen
 import io.github.iveldagorval.janus.ui.screens.OnboardingScreen
 import io.github.iveldagorval.janus.ui.screens.RollScreen
@@ -88,7 +89,7 @@ private fun MainScaffold(vm: MainViewModel) {
             when (tab) {
                 Tab.Roll -> RollScreen(vm) { tab = Tab.Library }
                 Tab.Library -> LibraryScreen(vm)
-                Tab.History -> HistoryScreen(vm)
+                Tab.History -> if (vm.settings.collectAsState().value.journey) JourneyScreen(vm) else HistoryScreen(vm)
                 Tab.Settings -> SettingsScreen(vm)
             }
         }
@@ -100,6 +101,7 @@ private fun MainScaffold(vm: MainViewModel) {
 private fun TopBar(vm: MainViewModel, tab: Tab, onTab: (Tab) -> Unit) {
     val stats by vm.stats.collectAsState()
     val scan by vm.scan.collectAsState()
+    val journey = vm.settings.collectAsState().value.journey
     val narrow = LocalConfiguration.current.screenWidthDp < 600
     Row(
         Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp),
@@ -130,7 +132,7 @@ private fun TopBar(vm: MainViewModel, tab: Tab, onTab: (Tab) -> Unit) {
                     borderColor = Color.Transparent,
                 ) {
                     Text(
-                        t.label,
+                        if (t == Tab.History && journey) "Journey" else t.label,
                         style = MaterialTheme.typography.titleSmall,
                         color = if (selected) J.Text else J.Muted,
                         modifier = Modifier.padding(horizontal = if (narrow) 9.dp else 14.dp, vertical = 7.dp),

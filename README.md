@@ -4,6 +4,7 @@ A small, fast Android app for retro handhelds that looks through your game libra
 
 - **Rolls one game at a time.** It picks a random system first, then a random game in it, so a 2,000-game SNES folder doesn't crowd out your 15 Switch ports. From there you can **Play**, **Reroll**, choose **Not tonight** or choose **Never**.
 - **Roguelike mode (optional).** Janus deals three games from different systems and you pick one. You get 2 rerolls per draw, refilled when you play a pick and once a day. Playing picks in a row builds a run; skipping a draw ends it. Janus remembers your best run.
+- **Journey mode (optional).** Mark games Tried, Playing, Beaten or Dropped, rate them out of 5 and add notes. The Journey tab shows how much of your library you've explored, overall and per system, milestones you've earned, and a timeline of what you've played and finished.
 - **Knows what you've played.** It checks for save files and save states (RetroArch, DraStic, DuckStation, melonDS and others), ES-DE play counts, and games you launched from Janus. You can override any of these per game, and choose whether played games stay in the pool.
 - **Launches games directly** using ES-DE's emulator definitions, so it works with whatever emulators you have installed. If ES-DE is set up, Janus reuses its emulator choices, scraped names and box art.
 - **Works with any setup.** It supports any `ROMs/<system>` folder layout (ES-DE naming), Flash, PICO-8, Windows shortcuts (Winlator/GameHub/GameNative) and installed Android games.

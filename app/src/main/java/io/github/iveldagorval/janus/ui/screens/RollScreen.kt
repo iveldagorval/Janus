@@ -226,7 +226,7 @@ private fun InfoPane(
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (entry.played) Pill("Played", J.Muted) else Pill("Unplayed", J.Violet, filled = true)
+                StatusPill(entry, settings.journey)
                 if (entry.game.hasSave) Pill("Save found", J.Muted)
                 if (!entry.launchable) Pill("No emulator", J.Red)
             }
