@@ -92,7 +92,7 @@ private fun MainScaffold(vm: MainViewModel) {
                 Tab.Settings -> SettingsScreen(vm)
             }
         }
-        HintBar(tab)
+        HintBar(tab, vm.settings.collectAsState().value.roguelike)
     }
 }
 
@@ -159,15 +159,18 @@ private fun TopBar(vm: MainViewModel, tab: Tab, onTab: (Tab) -> Unit) {
 }
 
 @Composable
-private fun HintBar(tab: Tab) {
+private fun HintBar(tab: Tab, roguelike: Boolean) {
     Row(
         Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Hint("A", "Select")
+        Hint("A", if (tab == Tab.Roll && roguelike) "Pick" else "Select")
         Hint("B", if (tab == Tab.Roll) "Exit" else "Back")
-        if (tab == Tab.Roll) {
+        if (tab == Tab.Roll && roguelike) {
+            Hint("X", "Details")
+            Hint("Y", "Reroll")
+        } else if (tab == Tab.Roll) {
             Hint("X", "Play")
             Hint("Y", "Reroll")
         }

@@ -100,6 +100,16 @@ fun SettingsScreen(vm: MainViewModel) {
 
         item { SectionLabel("Rolls") }
         item {
+            ToggleRow(
+                "Roguelike mode",
+                settings.roguelike,
+                { v -> vm.updateSettings { it.copy(roguelike = v) } },
+                Modifier.widthIn(max = 900.dp),
+                subtitle = "Pick one of three games, with 2 rerolls per draw. Play picks in a row to build a run" +
+                    (vm.user.value.run.best.takeIf { it > 0 }?.let { " · best run $it" } ?: ""),
+            )
+        }
+        item {
             RowItem(
                 "Preferred region",
                 {

@@ -64,6 +64,23 @@ data class RollRecord(
 data class UserData(
     val states: Map<String, GameState> = emptyMap(),
     val history: List<RollRecord> = emptyList(),
+    val run: RunState = RunState(),
+)
+
+const val RUN_REROLLS = 2
+
+/** Roguelike mode: the current three-game draw and the run it belongs to. */
+@Serializable
+data class RunState(
+    val draw: List<String> = emptyList(),
+    val rerolls: Int = RUN_REROLLS,
+    /** Picks played in a row this run. */
+    val streak: Int = 0,
+    val best: Int = 0,
+    /** Game ids picked this run, newest last. */
+    val picks: List<String> = emptyList(),
+    /** Day (5am to 5am) when rerolls were last refilled. */
+    val refillDay: Int = 0,
 )
 
 @Serializable
@@ -80,6 +97,8 @@ data class Settings(
     val nativePackages: Set<String> = emptySet(),
     /** "Start fresh": leave games with saves or play history out of rolls. */
     val skipPlayed: Boolean = false,
+    /** Pick one of three, limited rerolls, run streaks. */
+    val roguelike: Boolean = false,
 )
 
 val REGIONS = listOf("USA", "Europe", "Japan", "World")

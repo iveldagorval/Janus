@@ -6,7 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +34,25 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -97,8 +113,34 @@ fun FocusBox(
             .clip(shape)
             .background(bg)
             .border(if (focused) 2.dp else 1.dp, if (focused) J.Gold else borderColor, shape)
-            .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick),
+            .pressable(enabled, source, onClick),
     ) { content(focused) }
+}
+
+/**
+ * Like clickable, but always focusable. Compose's clickable can't take focus while the screen is
+ * in touch mode, so after a tap, focus requests failed and the first D-pad press jumped to the
+ * top of the screen. Janus is controller-first, so focus must always work.
+ */
+private fun Modifier.pressable(enabled: Boolean, source: MutableInteractionSource, onClick: () -> Unit): Modifier = composed {
+    val click by rememberUpdatedState(onClick)
+    var keyDown by remember { mutableStateOf(false) }
+    this
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            if (enabled) onClick { click(); true } else disabled()
+        }
+        .onKeyEvent { e ->
+            val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.ButtonA
+            when {
+                !enabled || !select -> false
+                e.type == KeyEventType.KeyDown -> { keyDown = true; true }
+                e.type == KeyEventType.KeyUp && keyDown -> { keyDown = false; click(); true }
+                else -> true
+            }
+        }
+        .focusable(enabled, source)
+        .then(if (enabled) Modifier.pointerInput(Unit) { detectTapGestures { click() } } else Modifier)
 }
 
 enum class BtnStyle { Primary, Secondary, Ghost }

@@ -68,6 +68,15 @@ import java.io.File
 
 @Composable
 fun RollScreen(vm: MainViewModel, openLibrary: () -> Unit) {
+    if (vm.settings.collectAsState().value.roguelike) {
+        RunScreen(vm, openLibrary)
+        return
+    }
+    ClassicRoll(vm, openLibrary)
+}
+
+@Composable
+private fun ClassicRoll(vm: MainViewModel, openLibrary: () -> Unit) {
     val roll by vm.roll.collectAsState()
     val byId by vm.byId.collectAsState()
     val stats by vm.stats.collectAsState()
@@ -195,7 +204,7 @@ private fun InfoPane(
             )
             FocusBox(onClick = openFilter, shape = MaterialTheme.shapes.small, color = Color.Transparent, borderColor = J.Outline) {
                 Text(
-                    if (settings.rollSystems.isEmpty()) "All systems ▾" else "${settings.rollSystems.size} systems ▾",
+                    systemsLabel(settings.rollSystems.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = J.Muted,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -245,8 +254,14 @@ private fun InfoPane(
     }
 }
 
+internal fun systemsLabel(n: Int) = when (n) {
+    0 -> "All systems ▾"
+    1 -> "1 system ▾"
+    else -> "$n systems ▾"
+}
+
 @Composable
-private fun SystemFilterDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+internal fun SystemFilterDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val lib by vm.library.collectAsState()
     val settings by vm.settings.collectAsState()
     val stats by vm.stats.collectAsState()
@@ -271,6 +286,9 @@ private fun SystemFilterDialog(vm: MainViewModel, onDismiss: () -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        JButton("Done", { onDismiss(); vm.roll() }, style = BtnStyle.Primary)
+        JButton("Done", {
+            onDismiss()
+            if (settings.roguelike) vm.ensureDraw() else vm.roll()
+        }, style = BtnStyle.Primary)
     }
 }

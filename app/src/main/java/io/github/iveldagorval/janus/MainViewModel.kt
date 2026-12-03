@@ -12,7 +12,9 @@ import io.github.iveldagorval.janus.data.GameState
 import io.github.iveldagorval.janus.data.Library
 import io.github.iveldagorval.janus.data.NATIVE_SYSTEM
 import io.github.iveldagorval.janus.data.Outcome
+import io.github.iveldagorval.janus.data.RUN_REROLLS
 import io.github.iveldagorval.janus.data.RollRecord
+import io.github.iveldagorval.janus.data.RunState
 import io.github.iveldagorval.janus.data.Settings
 import io.github.iveldagorval.janus.data.Store
 import io.github.iveldagorval.janus.data.UserData
@@ -58,6 +60,9 @@ data class RollUi(
     val reason: String = "",
 )
 
+/** Roguelike shuffle animation: placeholder entries cycling in each card slot. */
+data class DrawUi(val shuffling: Boolean = false, val ticker: List<Entry> = emptyList())
+
 data class ScanUi(val label: String, val fraction: Float)
 
 data class Stats(
@@ -84,6 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val config = MutableStateFlow<EsdeConfig?>(null)
     val plans = MutableStateFlow<Map<String, CommandDef?>>(emptyMap())
     val roll = MutableStateFlow(RollUi())
+    val drawUi = MutableStateFlow(DrawUi())
     val scan = MutableStateFlow<ScanUi?>(null)
     val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val esdeFound = MutableStateFlow<String?>(null)
@@ -310,14 +316,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         roll.value.currentId?.let { play(context, it) }
     }
 
-    fun play(context: Context, id: String) {
-        val e = byId.value[id] ?: return
-        val l = launcher ?: return
+    fun play(context: Context, id: String): Boolean {
+        val e = byId.value[id] ?: return false
+        val l = launcher ?: return false
         val romRoot = settings.value.romRoots.firstOrNull { e.game.path.startsWith(it) }?.let(::File)
         try {
             l.launch(context, e.game, commandFor(e.game), romRoot)
             updateState(id) { it.copy(launches = it.launches + 1, lastLaunched = System.currentTimeMillis()) }
             resolve(id, Outcome.PLAYED)
+            return true
         } catch (ex: LaunchException) {
             val why = if (e.launchable) ex.message ?: "Couldn't launch" else
                 "No installed emulator for ${systemName(e.game.system)}. Pick one in Settings › Emulators."
@@ -325,6 +332,106 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (ex: Exception) {
             events.tryEmit("Couldn't launch: ${ex.message ?: ex.javaClass.simpleName}")
         }
+        return false
+    }
+
+    // ---------------------------------------------------------------- roguelike runs
+
+    private fun updateRun(f: (RunState) -> RunState) {
+        user.update { it.copy(run = f(it.run)) }
+        saveUserSoon()
+    }
+
+    /** Days counted from 5am to 5am, so a late-night session belongs to the day it started. */
+    private fun today(): Int {
+        val c = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, -5) }
+        return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR)
+    }
+
+    /** Makes sure there's a valid three-game draw, and refills rerolls once a day. */
+    fun ensureDraw() {
+        if (drawUi.value.shuffling) return
+        val run = user.value.run
+        val day = today()
+        if (run.refillDay != day) updateRun { it.copy(rerolls = RUN_REROLLS, refillDay = day) }
+        val s = settings.value
+        val now = System.currentTimeMillis()
+        val ids = byId.value
+        val valid = run.draw.isNotEmpty() &&
+            run.draw.all { id -> ids[id]?.let { eligible(it, s, now) } == true } &&
+            // A short draw (tiny pool) is redrawn once the pool can fill all three slots.
+            (run.draw.size >= 3 || run.draw.size >= stats.value.pool)
+        if (!valid) newDraw(exclude = emptySet(), animate = run.draw.isEmpty())
+    }
+
+    /** Three games from three different systems where the pool allows it. */
+    private fun drawThree(pool: List<Entry>, exclude: Set<String>): List<Entry> {
+        val avoid = exclude + recent
+        val bySystem = pool.groupBy { it.game.system }
+        val out = ArrayList<Entry>(3)
+        for (sys in bySystem.keys.shuffled()) {
+            if (out.size == 3) break
+            val games = bySystem.getValue(sys)
+            out += games.filter { it.game.id !in avoid }.ifEmpty { games.filter { it.game.id !in exclude } }.randomOrNull() ?: continue
+        }
+        if (out.size < 3) {
+            val rest = pool.filter { e -> e.game.id !in exclude && out.none { it.game.id == e.game.id } }.shuffled()
+            out += rest.take(3 - out.size)
+        }
+        if (out.size < 3) out += pool.filter { e -> out.none { it.game.id == e.game.id } }.shuffled().take(3 - out.size)
+        return out.shuffled()
+    }
+
+    private fun newDraw(exclude: Set<String>, animate: Boolean = true, after: (RunState) -> RunState = { it }) {
+        viewModelScope.launch {
+            val s = settings.value
+            val now = System.currentTimeMillis()
+            val pool = withContext(Dispatchers.Default) { entries.value.filter { eligible(it, s, now) } }
+            if (pool.isEmpty()) {
+                updateRun { after(it).copy(draw = emptyList()) }
+                return@launch
+            }
+            val draw = drawThree(pool, exclude)
+            if (animate) {
+                for (i in 0 until 10) {
+                    drawUi.value = DrawUi(true, List(draw.size) { pool.random() })
+                    delay(40L + i * i * 2L)
+                }
+            }
+            draw.forEach { recent.addLast(it.game.id) }
+            while (recent.size > 40) recent.removeFirst()
+            updateRun { after(it).copy(draw = draw.map { e -> e.game.id }) }
+            drawUi.value = DrawUi()
+        }
+    }
+
+    fun runReroll() {
+        val run = user.value.run
+        if (drawUi.value.shuffling) return
+        if (run.rerolls <= 0) {
+            events.tryEmit(if (run.streak > 0) "No rerolls left. Pick one, or end the run." else "No rerolls left. Pick one, or skip the draw.")
+            return
+        }
+        newDraw(exclude = run.draw.toSet()) { it.copy(rerolls = it.rerolls - 1) }
+    }
+
+    /** Plays a card from the draw. A successful launch extends the run and refills rerolls. */
+    fun runPick(context: Context, id: String) {
+        if (drawUi.value.shuffling || id !in user.value.run.draw) return
+        if (!play(context, id)) return
+        updateRun { r ->
+            val streak = r.streak + 1
+            r.copy(streak = streak, best = maxOf(r.best, streak), rerolls = RUN_REROLLS, picks = (r.picks + id).takeLast(50))
+        }
+        newDraw(exclude = setOf(id), animate = false)
+    }
+
+    /** Gives up on the current draw: the run ends and a fresh one starts. */
+    fun endRun() {
+        if (drawUi.value.shuffling) return
+        val ended = user.value.run.streak
+        newDraw(exclude = user.value.run.draw.toSet()) { it.copy(streak = 0, picks = emptyList()) }
+        events.tryEmit(if (ended > 0) "Run over at $ended. A new run begins." else "New draw. Your run starts with your next pick.")
     }
 
     // ---------------------------------------------------------------- user state
