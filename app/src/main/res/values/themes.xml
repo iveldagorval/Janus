@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Janus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:colorAccent">#F2B544</item>
+    </style>
+    <color name="ic_launcher_background">#000000</color>
+</resources>

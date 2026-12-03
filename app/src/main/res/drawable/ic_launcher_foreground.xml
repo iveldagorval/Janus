@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Two halves of one face: Janus looking back and looking forward. -->
+    <path android:fillColor="#F2B544" android:pathData="M52,30 A24,24 0 0,0 52,78 Z" />
+    <path android:fillColor="#8B7CF6" android:pathData="M56,30 A24,24 0 0,1 56,78 Z" />
+</vector>

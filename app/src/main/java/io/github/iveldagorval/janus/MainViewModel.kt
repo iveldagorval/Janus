@@ -1,0 +1,428 @@
+package io.github.iveldagorval.janus
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Environment
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.iveldagorval.janus.data.Game
+import io.github.iveldagorval.janus.data.GameState
+import io.github.iveldagorval.janus.data.Library
+import io.github.iveldagorval.janus.data.NATIVE_SYSTEM
+import io.github.iveldagorval.janus.data.Outcome
+import io.github.iveldagorval.janus.data.RollRecord
+import io.github.iveldagorval.janus.data.Settings
+import io.github.iveldagorval.janus.data.Store
+import io.github.iveldagorval.janus.data.UserData
+import io.github.iveldagorval.janus.data.storageVolumes
+import io.github.iveldagorval.janus.esde.CommandDef
+import io.github.iveldagorval.janus.esde.Esde
+import io.github.iveldagorval.janus.esde.EsdeConfig
+import io.github.iveldagorval.janus.launch.LaunchException
+import io.github.iveldagorval.janus.launch.Launcher
+import io.github.iveldagorval.janus.scan.Scanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
+
+/** A game plus everything derived from the user's choices. */
+data class Entry(
+    val game: Game,
+    val state: GameState,
+    val played: Boolean,
+    val autoPlayed: Boolean,
+    val included: Boolean,
+    val launchable: Boolean,
+)
+
+data class RollUi(
+    val currentId: String? = null,
+    val rolling: Boolean = false,
+    val tickerTitle: String = "",
+    val tickerSystem: String = "",
+    val reason: String = "",
+)
+
+data class ScanUi(val label: String, val fraction: Float)
+
+data class Stats(
+    val loaded: Boolean = false,
+    val total: Int = 0,
+    val played: Int = 0,
+    val pool: Int = 0,
+    val poolBySystem: Map<String, Int> = emptyMap(),
+)
+
+data class AppChoice(val pkg: String, val label: String, val isGame: Boolean)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx: Application = app
+    private val store = Store(app.filesDir)
+
+    val settings = MutableStateFlow(store.read<Settings>("settings.json") ?: Settings())
+    val library = MutableStateFlow(Library())
+    val user = MutableStateFlow(UserData())
+    private val loaded = MutableStateFlow(false)
+    val config = MutableStateFlow<EsdeConfig?>(null)
+    val plans = MutableStateFlow<Map<String, CommandDef?>>(emptyMap())
+    val roll = MutableStateFlow(RollUi())
+    val scan = MutableStateFlow<ScanUi?>(null)
+    val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val esdeFound = MutableStateFlow<String?>(null)
+
+    private var launcher: Launcher? = null
+    private var scanJob: Job? = null
+    private var saveJob: Job? = null
+    private val recent = ArrayDeque<String>()
+    private var lastSystem: String? = null
+
+    val entries: StateFlow<List<Entry>> = combine(library, user, settings, plans) { l, u, s, p ->
+        buildEntries(l, u, s, p)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val byId: StateFlow<Map<String, Entry>> = entries.map { list -> list.associateBy { it.game.id } }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val stats: StateFlow<Stats> = combine(entries, loaded, settings) { list, isLoaded, s ->
+        val now = System.currentTimeMillis()
+        val pool = list.filter { eligible(it, s, now) }
+        Stats(
+            loaded = isLoaded,
+            total = list.size,
+            played = list.count { it.played },
+            pool = pool.size,
+            poolBySystem = list.filter { eligible(it, s.copy(rollSystems = emptySet()), now) }
+                .groupingBy { it.game.system }.eachCount(),
+        )
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, Stats())
+
+    val systemNames: StateFlow<Map<String, String>> = library.map { l ->
+        l.systems.associate { it.id to it.name }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    init {
+        viewModelScope.launch {
+            val (lib, ud) = withContext(Dispatchers.IO) {
+                (store.read<Library>("library.json") ?: Library()) to (store.read<UserData>("user.json") ?: UserData())
+            }
+            library.value = lib
+            user.value = ud
+            reloadConfig()
+            loaded.value = true
+            if (settings.value.onboarded && hasStorageAccess()) rescan(silent = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- environment
+
+    fun hasStorageAccess(): Boolean = Environment.isExternalStorageManager()
+
+    fun volumes(): List<File> = storageVolumes(ctx)
+
+    private fun esdeDir(): File? =
+        settings.value.esdeDir?.let(::File)?.takeIf { it.isDirectory } ?: Esde.detect(volumes())
+
+    private suspend fun reloadConfig() {
+        val dir = withContext(Dispatchers.IO) { if (hasStorageAccess()) esdeDir() else null }
+        esdeFound.value = dir?.path
+        val cfg = withContext(Dispatchers.IO) { EsdeConfig.load(ctx, dir) }
+        config.value = cfg
+        launcher = Launcher(ctx, cfg)
+        refreshPlans()
+    }
+
+    private suspend fun refreshPlans() {
+        val cfg = config.value ?: return
+        val l = launcher ?: return
+        val lib = library.value
+        val s = settings.value
+        plans.value = withContext(Dispatchers.IO) {
+            lib.systems.filter { it.id != NATIVE_SYSTEM }.associate { info ->
+                val sys = cfg.systems[info.id]
+                info.id to sys?.let { l.choose(it, s.emulatorChoice[info.id], lib.esdeEmulators[info.id]) }
+            }
+        }
+    }
+
+    fun onResume() {
+        viewModelScope.launch {
+            launcher?.clearCache()
+            if (esdeFound.value == null && hasStorageAccess()) reloadConfig() else refreshPlans()
+        }
+    }
+
+    /** Folders that look like a ROM library: ES-DE's setting first, then common names on each drive. */
+    fun suggestRomRoots(): List<File> {
+        val out = ArrayList<File>()
+        esdeDir()?.let { Esde(it).romDirectory() }?.let { out += it }
+        for (v in volumes()) for (n in listOf("ROMs", "Roms", "roms", "Games", "Emulation/roms")) out += File(v, n)
+        return out.filter { it.isDirectory }.distinctBy { it.path.lowercase() }
+    }
+
+    fun systemFolderCount(dir: File): Int {
+        val cfg = config.value ?: return 0
+        val names = dir.list()?.map { it.lowercase() }?.toSet() ?: return 0
+        return cfg.systems.keys.count { it in names && (File(dir, it).list()?.isNotEmpty() == true) }
+    }
+
+    // ---------------------------------------------------------------- entries & pool
+
+    private fun buildEntries(l: Library, u: UserData, s: Settings, p: Map<String, CommandDef?>): List<Entry> =
+        l.games.map { g ->
+            val st = u.states[g.id] ?: GameState()
+            val auto = g.hasSave || g.esdePlayCount > 0 || g.esdeLastPlayed != null || st.launches > 0
+            val played = st.manualPlayed ?: auto
+            val included = !st.never && g.system !in s.excludedSystems && (st.includeOverride ?: !played)
+            Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null)
+        }
+
+    private fun eligible(e: Entry, s: Settings, now: Long) =
+        e.included && e.state.snoozedUntil <= now &&
+            (!s.onlyLaunchable || e.launchable) &&
+            (s.rollSystems.isEmpty() || e.game.system in s.rollSystems)
+
+    fun systemName(id: String): String = systemNames.value[id]
+        ?: config.value?.systems?.get(id)?.fullName
+        ?: if (id == NATIVE_SYSTEM) "Android" else id
+
+    fun emulatorLabel(e: Entry): String? = when {
+        e.game.system == NATIVE_SYSTEM -> "Android app"
+        else -> commandFor(e.game)?.label
+    }
+
+    private fun commandFor(g: Game): CommandDef? {
+        val sys = config.value?.systems?.get(g.system) ?: return null
+        val l = launcher ?: return null
+        return g.altEmulator?.let { alt -> sys.commands.firstOrNull { it.label == alt && l.isAvailable(it) } }
+            ?: plans.value[g.system]
+    }
+
+    // ---------------------------------------------------------------- rolling
+
+    fun roll() {
+        if (roll.value.rolling) return
+        viewModelScope.launch {
+            val s = settings.value
+            val now = System.currentTimeMillis()
+            val pool = withContext(Dispatchers.Default) { entries.value.filter { eligible(it, s, now) } }
+            if (pool.isEmpty()) {
+                roll.value = RollUi()
+                return@launch
+            }
+            val bySystem = pool.groupBy { it.game.system }
+            val pick = pickFrom(bySystem)
+            val steps = 12
+            for (i in 0 until steps) {
+                val t = pool.random()
+                roll.value = roll.value.copy(rolling = true, tickerTitle = t.game.title, tickerSystem = t.game.system)
+                delay(28L + (i * i * 1.1).toLong())
+            }
+            roll.value = RollUi(currentId = pick.game.id, reason = reasonFor(pick, bySystem, pool.size))
+            recent.addLast(pick.game.id)
+            while (recent.size > 40) recent.removeFirst()
+            lastSystem = pick.game.system
+            record(pick.game, Outcome.OFFERED)
+        }
+    }
+
+    /** System-balanced: pick a system at random, then a game within it. */
+    private fun pickFrom(bySystem: Map<String, List<Entry>>): Entry {
+        val current = roll.value.currentId
+        var systems = bySystem.keys.toList()
+        if (systems.size > 2) systems = systems.filter { it != lastSystem }
+        val withChoices = systems.filter { s -> bySystem.getValue(s).any { it.game.id != current } }
+        val sys = withChoices.ifEmpty { systems }.random()
+        val candidates = bySystem.getValue(sys)
+        val fresh = candidates.filter { it.game.id !in recent && it.game.id != current }
+        return fresh.ifEmpty { candidates.filter { it.game.id != current }.ifEmpty { candidates } }.random()
+    }
+
+    private fun reasonFor(e: Entry, bySystem: Map<String, List<Entry>>, poolSize: Int): String {
+        val name = systemName(e.game.system)
+        val inSystem = bySystem[e.game.system].orEmpty()
+        return if (!e.played) {
+            val unplayed = inSystem.count { !it.played }
+            "One of $unplayed unplayed $name ${if (unplayed == 1) "game" else "games"} · ${"%,d".format(poolSize)} in your pool"
+        } else {
+            "You've played this before, but kept it in your pool · ${"%,d".format(poolSize)} in your pool"
+        }
+    }
+
+    fun reroll() {
+        if (roll.value.rolling) return
+        roll.value.currentId?.let { resolve(it, Outcome.REROLLED, onlyIfOffered = true) }
+        roll()
+    }
+
+    fun snoozeCurrent() {
+        val id = roll.value.currentId ?: return
+        val cal = Calendar.getInstance().apply {
+            if (get(Calendar.HOUR_OF_DAY) >= 5) add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 5); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+        }
+        updateState(id) { it.copy(snoozedUntil = cal.timeInMillis) }
+        resolve(id, Outcome.SNOOZED)
+        roll()
+    }
+
+    fun neverCurrent() {
+        val id = roll.value.currentId ?: return
+        updateState(id) { it.copy(never = true) }
+        resolve(id, Outcome.NEVER)
+        roll()
+    }
+
+    fun playCurrent(context: Context) {
+        if (roll.value.rolling) return
+        roll.value.currentId?.let { play(context, it) }
+    }
+
+    fun play(context: Context, id: String) {
+        val e = byId.value[id] ?: return
+        val l = launcher ?: return
+        val romRoot = settings.value.romRoots.firstOrNull { e.game.path.startsWith(it) }?.let(::File)
+        try {
+            l.launch(context, e.game, commandFor(e.game), romRoot)
+            updateState(id) { it.copy(launches = it.launches + 1, lastLaunched = System.currentTimeMillis()) }
+            resolve(id, Outcome.PLAYED)
+        } catch (ex: LaunchException) {
+            val why = if (e.launchable) ex.message ?: "Couldn't launch" else
+                "No installed emulator for ${systemName(e.game.system)}. Pick one in Settings › Emulators."
+            events.tryEmit(why)
+        } catch (ex: Exception) {
+            events.tryEmit("Couldn't launch: ${ex.message ?: ex.javaClass.simpleName}")
+        }
+    }
+
+    // ---------------------------------------------------------------- user state
+
+    private fun updateState(id: String, f: (GameState) -> GameState) {
+        user.update { u ->
+            val next = f(u.states[id] ?: GameState())
+            val states = if (next == GameState()) u.states - id else u.states + (id to next)
+            u.copy(states = states)
+        }
+        saveUserSoon()
+    }
+
+    private fun record(g: Game, o: Outcome) {
+        user.update { u ->
+            u.copy(history = (listOf(RollRecord(g.id, g.title, g.system, System.currentTimeMillis(), o)) + u.history).take(500))
+        }
+        saveUserSoon()
+    }
+
+    /** Turns the latest "offered" record for a game into its outcome, or adds a new record. */
+    private fun resolve(id: String, o: Outcome, onlyIfOffered: Boolean = false) {
+        val idx = user.value.history.indexOfFirst { it.gameId == id }
+        if (idx >= 0 && user.value.history[idx].outcome == Outcome.OFFERED) {
+            user.update { u ->
+                u.copy(history = u.history.toMutableList().also { it[idx] = it[idx].copy(outcome = o, at = System.currentTimeMillis()) })
+            }
+            saveUserSoon()
+        } else if (!onlyIfOffered) {
+            byId.value[id]?.game?.let { record(it, o) }
+        }
+    }
+
+    fun setManualPlayed(id: String, v: Boolean?) = updateState(id) { it.copy(manualPlayed = v) }
+
+    fun setInclude(id: String, v: Boolean?) = updateState(id) { it.copy(includeOverride = v) }
+
+    fun setNever(id: String, v: Boolean) = updateState(id) { it.copy(never = v, snoozedUntil = 0) }
+
+    private fun saveUserSoon() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(400)
+            store.write("user.json", user.value)
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    fun updateSettings(rescanAfter: Boolean = false, f: (Settings) -> Settings) {
+        val next = f(settings.value)
+        if (next == settings.value) return
+        val esdeChanged = next.esdeDir != settings.value.esdeDir
+        settings.value = next
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.write("settings.json", next) }
+            if (esdeChanged) reloadConfig() else refreshPlans()
+            if (rescanAfter) rescan()
+        }
+    }
+
+    fun setSystemExcluded(id: String, excluded: Boolean) = updateSettings {
+        it.copy(excludedSystems = if (excluded) it.excludedSystems + id else it.excludedSystems - id)
+    }
+
+    fun setEmulator(system: String, label: String?) = updateSettings {
+        it.copy(emulatorChoice = if (label == null) it.emulatorChoice - system else it.emulatorChoice + (system to label))
+    }
+
+    fun commandsFor(system: String): List<Pair<CommandDef, Boolean>> {
+        val sys = config.value?.systems?.get(system) ?: return emptyList()
+        val l = launcher ?: return emptyList()
+        return sys.commands.map { it to l.isAvailable(it) }
+    }
+
+    fun rescan(silent: Boolean = false) {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            if (config.value == null || esdeFound.value == null) reloadConfig()
+            val cfg = config.value ?: return@launch
+            if (!silent) scan.value = ScanUi("Starting", 0f)
+            try {
+                val lib = withContext(Dispatchers.IO) {
+                    val dir = esdeDir()
+                    Scanner(ctx, cfg, dir?.let(::Esde), volumes()).scan(settings.value) { label, f ->
+                        if (!silent) scan.value = ScanUi(label, f)
+                    }
+                }
+                library.value = lib
+                refreshPlans()
+                withContext(Dispatchers.IO) { store.write("library.json", lib) }
+            } catch (e: Exception) {
+                events.tryEmit("Scan failed: ${e.message}")
+            } finally {
+                scan.value = null
+            }
+        }
+    }
+
+    suspend fun loadApps(): List<AppChoice> = withContext(Dispatchers.IO) {
+        val pm = ctx.packageManager
+        val emulators = config.value?.findRules?.values?.flatten()?.map { it.substringBefore('/') }?.toSet().orEmpty()
+        val frontends = setOf("org.es_de.frontend", "com.magneticchen.daijishou", "com.swordfish.lemuroid")
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != ctx.packageName && it.packageName !in emulators && it.packageName !in frontends }
+            .map { ai ->
+                @Suppress("DEPRECATION")
+                val game = ai.category == ApplicationInfo.CATEGORY_GAME || (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+                Triple(ai, game, (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
+            }
+            .filter { (_, game, system) -> game || !system }
+            .map { (ai, game, _) -> AppChoice(ai.packageName, pm.getApplicationLabel(ai).toString(), game) }
+            .sortedWith(compareByDescending<AppChoice> { it.isGame }.thenBy { it.label.lowercase() })
+    }
+
+    fun finishOnboarding() = updateSettings { it.copy(onboarded = true) }
+}
