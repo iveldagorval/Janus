@@ -113,11 +113,13 @@ fun GameDetailDialog(vm: MainViewModel, id: String, onDismiss: () -> Unit) {
                     subtitle = when {
                         e.state.never -> "Turned off by “Never offer” below"
                         e.game.system in vm.settings.value.excludedSystems -> "${systemName} is excluded from rolls"
-                        e.state.includeOverride == null -> if (e.played) "Automatic · played games sit out" else "Automatic · unplayed games are in"
+                        e.state.includeOverride == null ->
+                            if (e.included) "Automatic · every game is in unless you leave it out"
+                            else "Automatic · played games are left out (Settings › Leave out played games)"
                         else -> "Set by you"
                     },
                     checked = e.included,
-                    onChange = { v -> vm.setInclude(id, if (v == !e.played) null else v) },
+                    onChange = { v -> vm.setInclude(id, if (v == vm.autoIncluded(e.played)) null else v) },
                 )
                 ToggleRow(
                     title = "Never offer",

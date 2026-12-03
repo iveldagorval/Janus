@@ -78,6 +78,8 @@ data class Settings(
     val excludedSystems: Set<String> = emptySet(),
     val rollSystems: Set<String> = emptySet(),
     val nativePackages: Set<String> = emptySet(),
+    /** "Start fresh": leave games with saves or play history out of rolls. */
+    val skipPlayed: Boolean = false,
 )
 
 val REGIONS = listOf("USA", "Europe", "Japan", "World")

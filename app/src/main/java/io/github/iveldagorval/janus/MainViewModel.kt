@@ -68,6 +68,9 @@ data class Stats(
     val poolBySystem: Map<String, Int> = emptyMap(),
 )
 
+/** One line of the post-scan overview. [emulator] is null when nothing installed can launch the system. */
+data class SystemSummary(val id: String, val name: String, val games: Int, val played: Int, val inPool: Int, val emulator: String?)
+
 data class AppChoice(val pkg: String, val label: String, val isGame: Boolean)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -110,6 +113,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .groupingBy { it.game.system }.eachCount(),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, Stats())
+
+    val overview: StateFlow<List<SystemSummary>> = combine(entries, plans) { list, p ->
+        list.groupBy { it.game.system }.map { (sys, es) ->
+            SystemSummary(
+                id = sys,
+                name = systemName(sys),
+                games = es.size,
+                played = es.count { it.played },
+                inPool = es.count { it.included },
+                emulator = if (sys == NATIVE_SYSTEM) "Android" else p[sys]?.label?.removeSuffix(" (Standalone)"),
+            )
+        }.sortedWith(compareBy<SystemSummary> { it.emulator == null }.thenBy { it.name.lowercase() })
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val systemNames: StateFlow<Map<String, String>> = library.map { l ->
         l.systems.associate { it.id to it.name }
@@ -187,9 +203,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val st = u.states[g.id] ?: GameState()
             val auto = g.hasSave || g.esdePlayCount > 0 || g.esdeLastPlayed != null || st.launches > 0
             val played = st.manualPlayed ?: auto
-            val included = !st.never && g.system !in s.excludedSystems && (st.includeOverride ?: !played)
+            val included = !st.never && g.system !in s.excludedSystems && (st.includeOverride ?: autoIncluded(played, s))
             Entry(g, st, played, auto, included, g.system == NATIVE_SYSTEM || p[g.system] != null)
         }
+
+    fun autoIncluded(played: Boolean, s: Settings = settings.value) = !s.skipPlayed || !played
 
     private fun eligible(e: Entry, s: Settings, now: Long) =
         e.included && e.state.snoozedUntil <= now &&
@@ -259,7 +277,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val unplayed = inSystem.count { !it.played }
             "One of $unplayed unplayed $name ${if (unplayed == 1) "game" else "games"} · ${"%,d".format(poolSize)} in your pool"
         } else {
-            "You've played this before, but kept it in your pool · ${"%,d".format(poolSize)} in your pool"
+            "You've played this before · ${"%,d".format(poolSize)} in your pool"
         }
     }
 
@@ -398,6 +416,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 library.value = lib
                 refreshPlans()
                 withContext(Dispatchers.IO) { store.write("library.json", lib) }
+                if (!silent && settings.value.onboarded) {
+                    events.tryEmit("Scan complete · ${"%,d".format(lib.games.size)} games across ${lib.systems.size} systems")
+                }
             } catch (e: Exception) {
                 events.tryEmit("Scan failed: ${e.message}")
             } finally {

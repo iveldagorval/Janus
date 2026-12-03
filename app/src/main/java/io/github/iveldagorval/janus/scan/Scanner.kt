@@ -23,6 +23,11 @@ class Scanner(
         "media", "images", "videos", "manuals", "downloaded_media", "snap", "snaps", "boxart",
         "screenshots", "covers", "titles", "bios", "saves", "states", "imgs",
     )
+    companion object {
+        /** ES-DE systems for launching ordinary apps and emulators themselves, not games. */
+        val NON_GAME_SYSTEMS = setOf("androidapps", "emulators")
+    }
+
     private val imageExts = setOf("png", "jpg", "jpeg", "webp")
     private val coverTypes = listOf("covers", "3dboxes", "miximages")
     private val backdropTypes = listOf("screenshots", "fanart", "titlescreens")
@@ -36,6 +41,7 @@ class Scanner(
         // 1. Find system folders (ROMs/snes, ROMs/psx, ...) using ES-DE's folder names.
         val sysDirs = ArrayList<Pair<SystemDef, File>>()
         for (sys in config.systems.values) {
+            if (sys.name in NON_GAME_SYSTEMS) continue
             if (sys.path.startsWith("%ROMPATH%")) {
                 val rel = sys.path.removePrefix("%ROMPATH%").trimStart('/', '\\')
                 for (r in roots) File(r, rel).takeIf { it.isDirectory }?.let { sysDirs += sys to it }
@@ -117,7 +123,7 @@ class Scanner(
         // 5. Installed Android games the user picked.
         val pm = ctx.packageManager
         val appSystemPackages = games.values
-            .filter { it.system == "androidapps" || it.system == "androidgames" }
+            .filter { it.system == "androidgames" }
             .mapNotNull { runCatching { File(it.path).readText().trim().substringBefore('/') }.getOrNull() }
             .toSet()
         for (pkg in settings.nativePackages) {

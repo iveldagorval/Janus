@@ -49,6 +49,7 @@ fun SettingsScreen(vm: MainViewModel) {
     var picker by remember { mutableStateOf<Picker?>(null) }
     var emulatorFor by remember { mutableStateOf<String?>(null) }
     var nativeOpen by remember { mutableStateOf(false) }
+    var overviewOpen by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -75,9 +76,18 @@ fun SettingsScreen(vm: MainViewModel) {
                 Modifier.widthIn(max = 900.dp),
                 subtitle = if (lib.scannedAt > 0) {
                     "${"%,d".format(lib.games.size)} games · last scanned " +
-                        DateUtils.getRelativeTimeSpanString(lib.scannedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                        if (System.currentTimeMillis() - lib.scannedAt < 60_000) "just now"
+                        else DateUtils.getRelativeTimeSpanString(lib.scannedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
                 } else "Not scanned yet",
             ) { Icon(Icons.Filled.Refresh, null, tint = J.Muted) }
+        }
+        item {
+            RowItem(
+                "Library overview",
+                { overviewOpen = true },
+                Modifier.widthIn(max = 900.dp),
+                subtitle = "Games, played counts and emulator for each system",
+            ) { Icon(Icons.Filled.KeyboardArrowRight, null, tint = J.Faint) }
         }
         item {
             RowItem(
@@ -99,6 +109,15 @@ fun SettingsScreen(vm: MainViewModel) {
                 Modifier.widthIn(max = 900.dp),
                 subtitle = "Used when the same game exists in several regions",
             ) { Text(settings.region, color = J.Gold, style = MaterialTheme.typography.titleSmall) }
+        }
+        item {
+            ToggleRow(
+                "Leave out played games",
+                settings.skipPlayed,
+                { v -> vm.updateSettings { it.copy(skipPlayed = v) } },
+                Modifier.widthIn(max = 900.dp),
+                subtitle = "Start fresh: games with saves or play history sit out of rolls. You can add any back from its details.",
+            )
         }
         item {
             ToggleRow(
@@ -179,5 +198,6 @@ fun SettingsScreen(vm: MainViewModel) {
         null -> Unit
     }
     emulatorFor?.let { EmulatorPickerDialog(vm, it) { emulatorFor = null } }
+    if (overviewOpen) OverviewDialog(vm) { overviewOpen = false }
     if (nativeOpen) NativeGamesDialog(vm) { nativeOpen = false }
 }

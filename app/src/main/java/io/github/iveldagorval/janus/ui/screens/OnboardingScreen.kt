@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -205,24 +206,34 @@ private fun ScanStep(vm: MainViewModel, done: () -> Unit) {
         vm.rescan()
         started = true
     }
+    val overview by vm.overview.collectAsState()
     val finished = started && scan == null && lib.scannedAt > 0
-    Column(Modifier.widthIn(max = 520.dp)) {
+    Column(Modifier.widthIn(max = 560.dp)) {
         Title(
-            if (finished) "Found ${"%,d".format(lib.games.size)} games" else "Scanning your library",
-            if (finished) "Across ${lib.systems.size} systems. Saves and ES-DE play history were used to spot games you've already played."
-            else scan?.label ?: "Starting…",
+            when {
+                !finished -> "Scanning your library"
+                lib.games.isEmpty() -> "No games found"
+                else -> "Found ${"%,d".format(lib.games.size)} games"
+            },
+            when {
+                !finished -> scan?.label ?: "Starting…"
+                lib.games.isEmpty() -> "Janus didn't find any games in that folder. Go back and pick the folder that contains your system folders (snes, psx, gc…)."
+                else -> overviewLine(overview) + ". Saves and ES-DE play history mark games as played; every game stays in your pool."
+            },
         )
-        Spacer(Modifier.height(20.dp))
-        LinearProgressIndicator(
-            progress = { if (finished) 1f else scan?.fraction ?: 0f },
-            color = J.Gold,
-            trackColor = J.Surface3,
-            modifier = Modifier.fillMaxWidth().height(4.dp),
-        )
-        Spacer(Modifier.height(24.dp))
-        if (finished) {
+        Spacer(Modifier.height(16.dp))
+        if (!finished) {
+            LinearProgressIndicator(
+                progress = { scan?.fraction ?: 0f },
+                color = J.Gold,
+                trackColor = J.Surface3,
+                modifier = Modifier.fillMaxWidth().height(4.dp),
+            )
+        } else {
             val fr = AutoFocus()
             JButton("Continue", done, icon = Icons.Filled.ArrowForward, style = BtnStyle.Primary, focusRequester = fr)
+            Spacer(Modifier.height(14.dp))
+            OverviewList(overview, Modifier.fillMaxWidth().heightIn(max = 260.dp))
         }
     }
 }

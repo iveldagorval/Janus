@@ -163,10 +163,17 @@ class Launcher(private val ctx: Context, private val config: EsdeConfig) {
     private fun providerUri(file: File): String =
         FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file).toString()
 
-    /** Storage Access Framework document URI, rooted at the ROM folder (where emulators are usually granted access). */
-    private fun safUri(file: File, treeRoot: File?): String {
+    /**
+     * Storage Access Framework document URI. The tree is the game's system folder (ROMs/gc),
+     * which is the folder emulators such as Dolphin and DuckStation are granted access to.
+     */
+    private fun safUri(file: File, romRoot: File?): String {
         val auth = "com.android.externalstorage.documents"
-        val tree = DocumentsContract.buildTreeDocumentUri(auth, docId(treeRoot ?: file.parentFile ?: file))
+        val treeDir = romRoot?.let { root ->
+            val rel = file.absolutePath.removePrefix(root.absolutePath).trimStart('/')
+            rel.substringBefore('/').takeIf { it.isNotEmpty() && it != rel }?.let { File(root, it) }
+        } ?: file.parentFile ?: file
+        val tree = DocumentsContract.buildTreeDocumentUri(auth, docId(treeDir))
         return DocumentsContract.buildDocumentUriUsingTree(tree, docId(file)).toString()
     }
 
