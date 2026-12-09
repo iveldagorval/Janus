@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="1024" height="1024" role="img" aria-label="Janus logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 108" width="1280" height="640" role="img" aria-label="Janus logo">
   <!-- Two halves of one face: Janus looking back and looking forward. Same shapes as the app icon. -->
-  <path d="M52,18 A36,36 0 0,0 52,90 Z" fill="#F2B544"/>
-  <path d="M56,18 A36,36 0 0,1 56,90 Z" fill="#8B7CF6"/>
+  <path d="M106,18 A36,36 0 0,0 106,90 Z" fill="#F2B544"/>
+  <path d="M110,18 A36,36 0 0,1 110,90 Z" fill="#8B7CF6"/>
 </svg>
