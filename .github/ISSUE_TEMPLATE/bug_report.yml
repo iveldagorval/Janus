@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Janus doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The more detail you give, the faster it can be fixed.
+        If you opened this from **Settings → Report a bug** in Janus, the version and device fields are already filled in.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Rolled a game on PlayStation
+        2. Pressed Play now
+        3. DuckStation opened and closed straight away
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and emulator
+      description: If it's about a game or a launch, which system and emulator were involved?
+      placeholder: GameCube, Dolphin
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only happened once
+  - type: input
+    id: version
+    attributes:
+      label: Janus version
+      description: Shown at the bottom of Settings.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: Retroid Pocket 6
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      placeholder: "13"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots or a screen recording help a lot. Please leave out anything personal, like your RetroAchievements key.

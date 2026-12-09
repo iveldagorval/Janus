@@ -17,6 +17,8 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
+        // Where the app sends people to report bugs. Change this if the repo moves.
+        buildConfigField("String", "REPO_URL", "\"https://github.com/iveldagorval/Janus\"")
     }
 
     // Release key details live outside the repo (default ~/.janus/keystore.properties,

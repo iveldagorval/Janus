@@ -1,6 +1,12 @@
 package io.github.iveldagorval.janus.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -195,6 +201,21 @@ fun SettingsScreen(vm: MainViewModel) {
 
         item { SectionLabel("About") }
         item {
+            val context = LocalContext.current
+            RowItem(
+                "Report a bug",
+                {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(bugReportUrl())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser found. Visit ${BuildConfig.REPO_URL.removePrefix("https://")}/issues", Toast.LENGTH_LONG).show()
+                    }
+                },
+                Modifier.widthIn(max = 900.dp),
+                subtitle = "Opens a form on GitHub, or visit ${BuildConfig.REPO_URL.removePrefix("https://")}/issues from any device",
+            ) { Icon(Icons.Filled.KeyboardArrowRight, null, tint = J.Faint) }
+        }
+        item {
             RowItem(
                 "Janus ${BuildConfig.VERSION_NAME}",
                 {},
@@ -223,3 +244,11 @@ fun SettingsScreen(vm: MainViewModel) {
     if (overviewOpen) OverviewDialog(vm) { overviewOpen = false }
     if (nativeOpen) NativeGamesDialog(vm) { nativeOpen = false }
 }
+
+/** New-issue link that pre-fills the bug form's version, device and Android fields. */
+private fun bugReportUrl(): String = Uri.parse("${BuildConfig.REPO_URL}/issues/new").buildUpon()
+    .appendQueryParameter("template", "bug_report.yml")
+    .appendQueryParameter("version", BuildConfig.VERSION_NAME)
+    .appendQueryParameter("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+    .appendQueryParameter("android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+    .build().toString()
