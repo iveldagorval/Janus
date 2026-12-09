@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Android-11%2B-8B7CF6?style=flat-square" alt="Android 11+">
   <img src="https://img.shields.io/badge/controller-ready-F2B544?style=flat-square" alt="Controller ready">
   <img src="https://img.shields.io/badge/offline-first-8B7CF6?style=flat-square" alt="Offline first">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F2B544?style=flat-square" alt="MIT License"></a>
 </p>
 
 <h3 align="center">Too many games, not sure what to play?</h3>
@@ -119,3 +120,7 @@ The APK is written to `app/build/outputs/apk/release/`. Without a release signin
 ## 🙏 Credits
 
 The system and emulator launch definitions (`app/src/main/assets/esde/`) come from [ES-DE](https://es-de.org) and are used under the MIT License. See `app/src/main/assets/esde/LICENSE`.
+
+## 📄 License
+
+Janus is free and open source under the [MIT License](LICENSE).
